@@ -27,7 +27,7 @@
 
 ### Editing and preview
 - **Editor, Split and Preview** modes, with a resizable divider in split view.
-- **Live preview** rendered natively in Compose by KoMD's own Markdown parser: headings, bold / italic / strikethrough, inline code, links, block quotes, bullet and numbered lists, GFM **tables** with column alignment, fenced **code blocks with syntax highlighting**, images (also inline).
+- **Live preview** rendered natively in Compose from a CommonMark + GFM parse ([JetBrains Markdown](https://github.com/JetBrains/markdown)): ATX and Setext headings, bold / italic / strikethrough / `==highlight==`, inline code, links (inline, reference, autolinks), block quotes and `> [!NOTE]` alerts, **nested** bullet / numbered / task lists, GFM **tables** with column alignment, fenced and indented **code blocks with syntax highlighting**, images (also inline), HTML entities.
 - **Inline HTML** styles in the preview, e.g. `<mark>`, `<u>`, `<sup>`, `<sub>`, colored `<span>`s.
 - **Synchronized scrolling** between editor and preview (toggle from the *View* menu).
 - **Clickable task lists**: ticking a `- [ ]` checkbox in the preview updates the source text.
@@ -84,6 +84,7 @@
 | Targets | Desktop JVM (macOS, Windows, Linux), Android (min SDK 24, target SDK 37), iOS (arm64 + simulator arm64) |
 | File dialogs | [FileKit](https://github.com/vinceglb/FileKit) 0.17.0 |
 | Images | [Coil 3](https://coil-kt.github.io/coil/) 3.6.3 with Ktor 3.1.0 (Android, Darwin and Java engines) |
+| Markdown parser | [JetBrains Markdown](https://github.com/JetBrains/markdown) 0.7.18 (CommonMark + GFM flavour) |
 | PDF (desktop) | [OpenHTMLtoPDF](https://github.com/openhtmltopdf/openhtmltopdf) 1.1.117 + [jsoup](https://jsoup.org/) 1.24.1 |
 | Build | Gradle 9.6.0, Android Gradle Plugin 9.3.1, JDK 17 |
 | Packaging | Compose Desktop `nativeDistributions` (jpackage): `.dmg`, `.msi`, `.deb`; `.msix` for the Microsoft Store |
@@ -106,7 +107,7 @@ Almost everything lives in `shared/commonMain`; platform source sets only provid
 
 1. `App()` holds the editor state (open documents, active tab, view mode, search, theme, language).
 2. **Single action registry** (`KomdActions.kt`): every command is declared once as a `KomdAction` with label, shortcut, icon, enabled/checked state and handler. The desktop menu bar (`AppCommands.menus` → `DesktopShell`), the format toolbar, the rail, the command palette, the tooltips and the keyboard shortcuts are all projections of that list, so labels and shortcuts never drift between surfaces.
-3. **Markdown pipeline**: `parseMarkdown()` (in `MarkdownPreview.kt`) builds a block/inline tree that is rendered by Compose for the preview and by `buildHtmlExport()` for HTML. PDF reuses the HTML output in *print* mode and hands it to `renderPdf()` (OpenHTMLtoPDF on the JVM).
+3. **Markdown pipeline**: `parseMarkdown()` (in `MarkdownParser.kt`) parses the text with JetBrains Markdown (CommonMark + GFM) and maps the AST to KoMD's own block/inline tree (`MdBlock` / `MdInline`), pairing inline HTML tags into styled spans. That tree is rendered by Compose for the preview (`MarkdownPreview.kt`) and by `buildHtmlExport()` for HTML. PDF reuses the HTML output in *print* mode and hands it to `renderPdf()` (OpenHTMLtoPDF on the JVM).
 4. **Theme**: `KomdTheme` exposes the Ink light/dark palette (`KomdTheme.colors`) through a `CompositionLocal`; UI strings come from `AppStrings.kt` the same way.
 5. **Persistence**: recent files are stored with platform key-value storage (`java.util.prefs`, `SharedPreferences`, `NSUserDefaults`), with FileKit bookmarks to reopen sandboxed files.
 

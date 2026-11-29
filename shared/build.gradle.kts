@@ -37,6 +37,7 @@ kotlin {
             implementation(libs.filekit.dialogs.compose)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
+            implementation(libs.markdown)
         }
         commonTest.dependencies { implementation(libs.kotlin.test) }
         getByName("androidMain").dependencies { implementation(libs.ktor.client.android) }

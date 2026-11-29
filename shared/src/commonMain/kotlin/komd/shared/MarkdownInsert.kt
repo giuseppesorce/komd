@@ -118,7 +118,7 @@ internal fun markdownLink(label: String, target: String): String {
     return "[$safeLabel](<$safeTarget>)"
 }
 
-private val markdownImagePattern = Regex("""^!\[(.*?)\]\((?:<([^>]+)>|([^\s)]+))\)$""")
+private val markdownImagePattern = Regex("""^!\[(.*?)\]\((?:<([^>]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)$""")
 private val htmlImagePattern = Regex("""<img\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
 private val htmlAttributePattern = Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""")
 
