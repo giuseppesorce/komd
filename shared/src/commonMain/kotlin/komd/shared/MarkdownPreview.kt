@@ -808,12 +808,12 @@ internal fun parseMarkdown(markdown: String, lineOffset: Int = 0): List<MdBlock>
             val items = mutableListOf<BulletItem>()
             while (index < lines.size && bulletPattern.matches(lines[index].trim())) {
                 val itemLine = lineOffset + index
-                val first = bulletPattern.matchEntire(lines[index].trim())!!.groupValues[1]
-                val task = taskPattern.matchEntire(first.trim())
+                val first = bulletPattern.matchEntire(lines[index].trimStart())!!.groupValues[1]
+                val task = taskPattern.matchEntire(first.trimStart())
                 val body = StringBuilder(if (task != null) task.groupValues[2] else first)
                 index++
                 while (index < lines.size && isListContinuation(lines[index])) {
-                    body.append('\n').append(lines[index].trim())
+                    body.append('\n').append(lines[index].trimStart())
                     index++
                 }
                 val checked = if (task == null) null else task.groupValues[1].equals("x", ignoreCase = true)
@@ -825,11 +825,11 @@ internal fun parseMarkdown(markdown: String, lineOffset: Int = 0): List<MdBlock>
         if (orderedPattern.matches(trimmed)) {
             val items = mutableListOf<Pair<Int, List<MdInline>>>()
             while (index < lines.size && orderedPattern.matches(lines[index].trim())) {
-                val match = orderedPattern.matchEntire(lines[index].trim())!!
+                val match = orderedPattern.matchEntire(lines[index].trimStart())!!
                 val body = StringBuilder(match.groupValues[2])
                 index++
                 while (index < lines.size && isListContinuation(lines[index])) {
-                    body.append('\n').append(lines[index].trim())
+                    body.append('\n').append(lines[index].trimStart())
                     index++
                 }
                 items += match.groupValues[1].toInt() to parseInlines(joinLines(body.lines()))
@@ -837,10 +837,11 @@ internal fun parseMarkdown(markdown: String, lineOffset: Int = 0): List<MdBlock>
             blocks += MdBlock.Numbers(items)
             continue
         }
-        val paragraph = mutableListOf(trimmed)
+        // trimStart only: two trailing spaces mark a hard line break, read by joinLines.
+        val paragraph = mutableListOf(line.trimStart())
         index++
         while (index < lines.size && lines[index].isNotBlank() && !isStructural(lines, index)) {
-            paragraph += lines[index].trim()
+            paragraph += lines[index].trimStart()
             index++
         }
         blocks += MdBlock.Paragraph(parseInlines(joinLines(paragraph)))
@@ -1014,16 +1015,40 @@ private fun tryParseLink(input: String, start: Int): ParsedLink? {
     val rawUrl: String
     if (input.getOrNull(urlStart) == '<') {
         val end = input.indexOf('>', urlStart + 1)
-        if (end < 0 || input.getOrNull(end + 1) != ')') return null
-        rawUrl = input.substring(urlStart + 1, end)
-        closing = end + 1
-    } else {
-        val end = indexOfUnescaped(input, ')', urlStart)
         if (end < 0) return null
-        rawUrl = input.substring(urlStart, end).trim()
+        val close = indexOfUnescaped(input, ')', end + 1)
+        if (close < 0 || !isLinkTitle(input.substring(end + 1, close).trim())) return null
+        rawUrl = input.substring(urlStart + 1, end)
+        closing = close
+    } else {
+        val end = indexOfLinkEnd(input, urlStart)
+        if (end < 0) return null
+        rawUrl = stripLinkTitle(input.substring(urlStart, end).trim())
         closing = end
     }
     return ParsedLink(MdInline.Link(parseInlines(input.substring(start + 1, labelEnd)), rawUrl), closing + 1)
+}
+
+private val linkWithTitle = Regex("""^(\S+)\s+("[^"]*"|'[^']*'|\([^)]*\))$""")
+
+/** `url "title"` → `url` (the optional link title is not rendered). */
+internal fun stripLinkTitle(target: String): String = linkWithTitle.matchEntire(target)?.groupValues?.get(1) ?: target
+
+private fun isLinkTitle(value: String): Boolean = value.isEmpty() || linkWithTitle.matches("x $value")
+
+/** Closing `)` of a link destination, skipping balanced parentheses (`/wiki/A_(b)`, `(title)`). */
+private fun indexOfLinkEnd(input: String, start: Int): Int {
+    var depth = 0
+    var index = start
+    while (index < input.length) {
+        when (input[index]) {
+            '\\' -> index++
+            '(' -> depth++
+            ')' -> if (depth == 0) return index else depth--
+        }
+        index++
+    }
+    return -1
 }
 
 private fun indexOfUnescaped(input: String, target: Char, start: Int): Int {
