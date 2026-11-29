@@ -103,8 +103,9 @@ internal sealed interface MdBlock {
     data class Paragraph(val inlines: List<MdInline>) : MdBlock
     data class Quote(val blocks: List<MdBlock>) : MdBlock
     data class Bullets(val items: List<BulletItem>) : MdBlock
-    data class Numbers(val items: List<Pair<Int, List<MdInline>>>) : MdBlock
-    data class Code(val text: String) : MdBlock
+    /** Ordered list: item i shows number [start] + i. */
+    data class Numbers(val start: Int, val items: List<BulletItem>) : MdBlock
+    data class Code(val text: String, val language: String? = null) : MdBlock
     data class Table(val header: List<List<MdInline>>, val aligns: List<MdAlign>, val rows: List<List<List<MdInline>>>) : MdBlock
     data class Image(val image: PreviewImage) : MdBlock
     data object Rule : MdBlock
@@ -112,16 +113,17 @@ internal sealed interface MdBlock {
 
 internal enum class MdAlign { Left, Center, Right }
 
-/** [line] is the 0-based source line of the item, used to toggle task items from the preview (-1 = unknown). */
-internal data class BulletItem(val checked: Boolean?, val inlines: List<MdInline>, val line: Int = -1)
+/**
+ * A list item: [inlines] is its first paragraph, [blocks] what follows (more paragraphs, nested lists, code…).
+ * [line] is the 0-based source line of the item, used to toggle task items from the preview (-1 = unknown).
+ */
+internal data class BulletItem(
+    val checked: Boolean?,
+    val inlines: List<MdInline>,
+    val line: Int = -1,
+    val blocks: List<MdBlock> = emptyList(),
+)
 
-private val headingPattern = Regex("""^(#{1,6})[ \t]+(.+)$""")
-private val bulletPattern = Regex("""^[-*+][ \t]+(.+)$""")
-private val taskPattern = Regex("""^\[([ xX])\]\s*(.*)$""")
-private val orderedPattern = Regex("""^(\d+)\.[ \t]+(.+)$""")
-/** `<hr>` alone on a line: drawn like `---` instead of being dropped as empty inline HTML. */
-private val htmlRulePattern = Regex("""^<hr\b[^>]*>$""", RegexOption.IGNORE_CASE)
-private val thematicPattern = Regex("""^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$""")
 
 /** Folder of the previewed document: relative image sources are resolved against it. */
 internal val LocalDocumentDirectory = staticCompositionLocalOf<String?> { null }
@@ -158,8 +160,8 @@ internal fun searchCount(block: MdBlock, query: String): Int {
         is MdBlock.Heading -> richCount(block.inlines, query)
         is MdBlock.Paragraph -> richCount(block.inlines, query)
         is MdBlock.Quote -> block.blocks.sumOf { searchCount(it, query) }
-        is MdBlock.Bullets -> block.items.sumOf { richCount(it.inlines, query) }
-        is MdBlock.Numbers -> block.items.sumOf { richCount(it.second, query) }
+        is MdBlock.Bullets -> block.items.sumOf { itemCount(it, query) }
+        is MdBlock.Numbers -> block.items.sumOf { itemCount(it, query) }
         is MdBlock.Code -> findMatches(block.text.ifEmpty { " " }, query).size
         is MdBlock.Table -> (block.header + block.rows.flatMap { row -> List(block.header.size.coerceAtLeast(1)) { row.getOrElse(it) { emptyList() } } })
             .sumOf { richCount(it, query) }
@@ -174,6 +176,9 @@ private fun richRunCounts(inlines: List<MdInline>, query: String): List<Int> =
     }
 
 private fun richCount(inlines: List<MdInline>, query: String): Int = richRunCounts(inlines, query).sum()
+
+private fun itemCount(item: BulletItem, query: String): Int =
+    richCount(item.inlines, query) + item.blocks.sumOf { searchCount(it, query) }
 
 /** Plain text exactly as [appendInlines] emits it (thin spaces around code and padded spans included). */
 internal fun renderedText(inlines: List<MdInline>): String = buildString {
@@ -243,54 +248,87 @@ private fun MarkdownBlock(block: MdBlock, imageUnsupported: String, base: Int = 
                 }
             }
         }
-        is MdBlock.Bullets -> Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            var itemBase = base
-            block.items.forEach { item ->
-                val thisBase = itemBase
-                itemBase += richCount(item.inlines, query)
-                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.Top) {
-                    if (item.checked == null) {
-                        Text("•", Modifier.width(22.dp), color = colors.accent, fontSize = 16.sp, lineHeight = 26.sp)
-                    } else {
-                        val onToggle = LocalTaskToggle.current
-                        val markModifier = Modifier.padding(top = 4.dp, end = 10.dp)
-                        TaskMark(
-                            item.checked,
-                            if (onToggle != null && item.line >= 0) {
-                                markModifier.clip(CircleShape)
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .toggleable(value = item.checked, role = Role.Checkbox) { onToggle(item.line) }
-                            } else markModifier
-                        )
-                    }
-                    RichText(item.inlines, bodyStyle(colors), colors.foreground, Modifier.weight(1f), base = thisBase)
-                }
-            }
-        }
-        is MdBlock.Numbers -> Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            var itemBase = base
-            block.items.forEach { (number, item) ->
-                val thisBase = itemBase
-                itemBase += richCount(item, query)
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Top) {
-                    Text(
-                        "$number.",
-                        Modifier.width(28.dp),
-                        color = colors.foreground,
-                        fontSize = 16.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    RichText(item, bodyStyle(colors), colors.foreground, Modifier.weight(1f), base = thisBase)
-                }
-            }
-        }
+        is MdBlock.Bullets, is MdBlock.Numbers -> ListBlock(block, imageUnsupported, base, nested = false)
         is MdBlock.Code -> CodeBlock(block.text, base)
         is MdBlock.Table -> MarkdownTable(block, base)
         is MdBlock.Image -> MarkdownImage(block.image, imageUnsupported)
         MdBlock.Rule -> Box(
             Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 18.dp).height(1.dp).background(colors.divider)
         )
+    }
+}
+
+/** A bullet or numbered list; [nested] lists (inside an item) sit tighter. Tasks show a checkbox instead of the marker. */
+@Composable
+private fun ListBlock(block: MdBlock, imageUnsupported: String, base: Int, nested: Boolean) {
+    val colors = KomdTheme.colors
+    when (block) {
+        is MdBlock.Bullets -> ListItems(block.items, imageUnsupported, base, nested) { _ ->
+            Text("•", Modifier.width(22.dp), color = colors.accent, fontSize = 16.sp, lineHeight = 26.sp)
+        }
+        is MdBlock.Numbers -> ListItems(block.items, imageUnsupported, base, nested) { index ->
+            Text(
+                "${block.start + index}.",
+                Modifier.widthIn(min = 28.dp).padding(end = 6.dp),
+                color = colors.foreground,
+                fontSize = 16.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+private fun ListItems(
+    items: List<BulletItem>,
+    imageUnsupported: String,
+    base: Int,
+    nested: Boolean,
+    marker: @Composable (Int) -> Unit,
+) {
+    val query = LocalPreviewSearch.current?.query.orEmpty()
+    val colors = KomdTheme.colors
+    Column(
+        Modifier.fillMaxWidth().padding(top = if (nested) 4.dp else 0.dp, bottom = if (nested) 0.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(if (nested) 4.dp else 8.dp),
+    ) {
+        var itemBase = base
+        items.forEachIndexed { index, item ->
+            val thisBase = itemBase
+            itemBase += itemCount(item, query)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                if (item.checked == null) marker(index)
+                else {
+                    val onToggle = LocalTaskToggle.current
+                    val markModifier = Modifier.padding(top = 4.dp, end = 10.dp)
+                    TaskMark(
+                        item.checked,
+                        if (onToggle != null && item.line >= 0) {
+                            markModifier.clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .toggleable(value = item.checked, role = Role.Checkbox) { onToggle(item.line) }
+                        } else markModifier
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    if (item.inlines.isNotEmpty()) {
+                        RichText(item.inlines, bodyStyle(colors), colors.foreground, Modifier.fillMaxWidth(), base = thisBase)
+                    }
+                    var childBase = thisBase + richCount(item.inlines, query)
+                    item.blocks.forEachIndexed { childIndex, child ->
+                        if (child is MdBlock.Bullets || child is MdBlock.Numbers) {
+                            ListBlock(child, imageUnsupported, childBase, nested = true)
+                        } else {
+                            if (childIndex > 0 || item.inlines.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                            MarkdownBlock(child, imageUnsupported, childBase)
+                        }
+                        childBase += searchCount(child, query)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -733,470 +771,7 @@ private fun splitByImages(inlines: List<MdInline>): List<RichSegment> {
     return segments
 }
 
-private fun stripOneQuoteMarker(line: String): String {
-    val trimmed = line.trimStart()
-    if (!trimmed.startsWith(">")) return line
-    val rest = trimmed.substring(1)
-    return if (rest.startsWith(" ")) rest.substring(1) else rest
-}
-
-/** [lineOffset]: source line of the first line of [markdown] (nested blockquotes are parsed separately). */
-internal fun parseMarkdown(markdown: String, lineOffset: Int = 0): List<MdBlock> {
-    val lines = markdown.replace("\r\n", "\n").replace('\r', '\n').lines()
-    val blocks = mutableListOf<MdBlock>()
-    var index = 0
-    while (index < lines.size) {
-        val line = lines[index]
-        val trimmed = line.trim()
-        if (trimmed.isEmpty()) {
-            index++
-            continue
-        }
-        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-            val fence = trimmed.take(3)
-            val code = mutableListOf<String>()
-            index++
-            while (index < lines.size && !lines[index].trimStart().startsWith(fence)) {
-                code += lines[index]
-                index++
-            }
-            if (index < lines.size) index++
-            blocks += MdBlock.Code(code.joinToString("\n"))
-            continue
-        }
-        if (thematicPattern.matches(trimmed) || htmlRulePattern.matches(trimmed)) {
-            blocks += MdBlock.Rule
-            index++
-            continue
-        }
-        val heading = headingPattern.matchEntire(trimmed)
-        if (heading != null) {
-            val text = heading.groupValues[2].trim().trimEnd('#').trim()
-            blocks += MdBlock.Heading(heading.groupValues[1].length, parseInlines(text))
-            index++
-            continue
-        }
-        val image = parsePreviewImage(line)
-        if (image != null) {
-            blocks += MdBlock.Image(image)
-            index++
-            continue
-        }
-        if (trimmed.startsWith(">")) {
-            val quote = mutableListOf<String>()
-            val quoteStart = index
-            while (index < lines.size && lines[index].trimStart().startsWith(">")) {
-                quote += stripOneQuoteMarker(lines[index])
-                index++
-            }
-            blocks += MdBlock.Quote(parseMarkdown(quote.joinToString("\n"), lineOffset + quoteStart))
-            continue
-        }
-        if (index + 1 < lines.size && looksLikeTableRow(trimmed) && isTableSeparator(lines[index + 1].trim())) {
-            val header = splitRow(trimmed)
-            val aligns = splitRow(lines[index + 1].trim()).map { alignmentOf(it) }
-            index += 2
-            val rows = mutableListOf<List<List<MdInline>>>()
-            while (index < lines.size && lines[index].isNotBlank() && looksLikeTableRow(lines[index].trim())) {
-                rows += splitRow(lines[index].trim()).map { parseInlines(it) }
-                index++
-            }
-            blocks += MdBlock.Table(header.map { parseInlines(it) }, aligns, rows)
-            continue
-        }
-        if (bulletPattern.matches(trimmed)) {
-            val items = mutableListOf<BulletItem>()
-            while (index < lines.size && bulletPattern.matches(lines[index].trim())) {
-                val itemLine = lineOffset + index
-                val first = bulletPattern.matchEntire(lines[index].trimStart())!!.groupValues[1]
-                val task = taskPattern.matchEntire(first.trimStart())
-                val body = StringBuilder(if (task != null) task.groupValues[2] else first)
-                index++
-                while (index < lines.size && isListContinuation(lines[index])) {
-                    body.append('\n').append(lines[index].trimStart())
-                    index++
-                }
-                val checked = if (task == null) null else task.groupValues[1].equals("x", ignoreCase = true)
-                items += BulletItem(checked, parseInlines(joinLines(body.lines())), itemLine)
-            }
-            blocks += MdBlock.Bullets(items)
-            continue
-        }
-        if (orderedPattern.matches(trimmed)) {
-            val items = mutableListOf<Pair<Int, List<MdInline>>>()
-            while (index < lines.size && orderedPattern.matches(lines[index].trim())) {
-                val match = orderedPattern.matchEntire(lines[index].trimStart())!!
-                val body = StringBuilder(match.groupValues[2])
-                index++
-                while (index < lines.size && isListContinuation(lines[index])) {
-                    body.append('\n').append(lines[index].trimStart())
-                    index++
-                }
-                items += match.groupValues[1].toInt() to parseInlines(joinLines(body.lines()))
-            }
-            blocks += MdBlock.Numbers(items)
-            continue
-        }
-        // trimStart only: two trailing spaces mark a hard line break, read by joinLines.
-        val paragraph = mutableListOf(line.trimStart())
-        index++
-        while (index < lines.size && lines[index].isNotBlank() && !isStructural(lines, index)) {
-            paragraph += lines[index].trimStart()
-            index++
-        }
-        blocks += MdBlock.Paragraph(parseInlines(joinLines(paragraph)))
-    }
-    return blocks
-}
-
-private fun joinLines(lines: List<String>): String = buildString {
-    lines.forEachIndexed { index, line ->
-        if (index > 0) append(if (lines[index - 1].endsWith("  ") || lines[index - 1].endsWith("\\")) "\n" else " ")
-        append(line.trimEnd('\\').trimEnd())
-    }
-}
-
-private fun isListContinuation(line: String): Boolean {
-    if (line.isBlank()) return false
-    if (!line.startsWith(" ") && !line.startsWith("\t")) return false
-    val trimmed = line.trim()
-    return !isStructural(listOf(trimmed), 0) || looksLikeTableRow(trimmed).not()
-}
-
-private fun isStructural(lines: List<String>, index: Int): Boolean {
-    val trimmed = lines[index].trim()
-    if (trimmed.isEmpty()) return true
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) return true
-    if (trimmed.startsWith(">")) return true
-    if (thematicPattern.matches(trimmed)) return true
-    if (headingPattern.matches(trimmed)) return true
-    if (bulletPattern.matches(trimmed)) return true
-    if (orderedPattern.matches(trimmed)) return true
-    if (parsePreviewImage(lines[index]) != null) return true
-    return index + 1 < lines.size && looksLikeTableRow(trimmed) && isTableSeparator(lines[index + 1].trim())
-}
-
-private fun looksLikeTableRow(line: String): Boolean = line.contains('|')
-
-private fun isTableSeparator(line: String): Boolean {
-    if (!line.contains('-') || !line.contains('|')) return false
-    val cells = splitRow(line)
-    if (cells.isEmpty()) return false
-    return cells.all { it.matches(Regex(""":?-+:?""")) }
-}
-
-private fun splitRow(line: String): List<String> {
-    var value = line.trim()
-    if (value.startsWith("|")) value = value.drop(1)
-    if (value.endsWith("|")) value = value.dropLast(1)
-    val cells = mutableListOf<String>()
-    val cell = StringBuilder()
-    var escaped = false
-    value.forEach { char ->
-        when {
-            escaped -> {
-                cell.append(char)
-                escaped = false
-            }
-            char == '\\' -> escaped = true
-            char == '|' -> {
-                cells += cell.toString().trim()
-                cell.clear()
-            }
-            else -> cell.append(char)
-        }
-    }
-    cells += cell.toString().trim()
-    return cells
-}
-
-private fun alignmentOf(cell: String): MdAlign = when {
-    cell.startsWith(":") && cell.endsWith(":") -> MdAlign.Center
-    cell.endsWith(":") -> MdAlign.Right
-    else -> MdAlign.Left
-}
-
-private fun parseInlines(input: String): List<MdInline> {
-    val out = mutableListOf<MdInline>()
-    val buffer = StringBuilder()
-    fun flush() {
-        if (buffer.isNotEmpty()) {
-            out += MdInline.Text(decodeBasicEntities(buffer.toString()))
-            buffer.clear()
-        }
-    }
-    var index = 0
-    while (index < input.length) {
-        val char = input[index]
-        if (char == '\\' && index + 1 < input.length) {
-            buffer.append(input[index + 1])
-            index += 2
-            continue
-        }
-        if (char == '`') {
-            val end = input.indexOf('`', index + 1)
-            if (end > index) {
-                flush()
-                out += MdInline.Code(input.substring(index + 1, end))
-                index = end + 1
-                continue
-            }
-        }
-        if (input.startsWith("~~", index)) {
-            val end = input.indexOf("~~", index + 2)
-            if (end > index) {
-                flush()
-                out += MdInline.Strike(parseInlines(input.substring(index + 2, end)))
-                index = end + 2
-                continue
-            }
-        }
-        if (input.startsWith("**", index) || input.startsWith("__", index)) {
-            val marker = input.substring(index, index + 2)
-            val end = indexOfClosing(input, index + 2, marker)
-            if (end > index) {
-                flush()
-                out += MdInline.Bold(parseInlines(input.substring(index + 2, end)))
-                index = end + marker.length
-                continue
-            }
-        }
-        if ((char == '*' || char == '_') && canOpenEmphasis(input, index, char)) {
-            val end = findClosingEmphasis(input, index + 1, char)
-            if (end > index) {
-                flush()
-                out += MdInline.Italic(parseInlines(input.substring(index + 1, end)))
-                index = end + 1
-                continue
-            }
-        }
-        if (char == '!' && input.getOrNull(index + 1) == '[') {
-            val link = tryParseLink(input, index + 1)
-            if (link != null && link.inline is MdInline.Link) {
-                flush()
-                out += MdInline.Image(plainText(link.inline.children), link.inline.url)
-                index = link.next
-                continue
-            }
-        }
-        if (char == '[') {
-            val link = tryParseLink(input, index)
-            if (link != null) {
-                flush()
-                out += link.inline
-                index = link.next
-                continue
-            }
-        }
-        if (char == '<') {
-            val html = tryParseHtml(input, index)
-            if (html != null) {
-                flush()
-                out += html.inline
-                index = html.next
-                continue
-            }
-        }
-        buffer.append(char)
-        index++
-    }
-    flush()
-    return out
-}
-
-private data class ParsedLink(val inline: MdInline, val next: Int)
-
-private fun tryParseLink(input: String, start: Int): ParsedLink? {
-    if (input.getOrNull(start) != '[') return null
-    val labelEnd = indexOfUnescaped(input, ']', start + 1)
-    if (labelEnd < 0 || input.getOrNull(labelEnd + 1) != '(') return null
-    val urlStart = labelEnd + 2
-    val closing: Int
-    val rawUrl: String
-    if (input.getOrNull(urlStart) == '<') {
-        val end = input.indexOf('>', urlStart + 1)
-        if (end < 0) return null
-        val close = indexOfUnescaped(input, ')', end + 1)
-        if (close < 0 || !isLinkTitle(input.substring(end + 1, close).trim())) return null
-        rawUrl = input.substring(urlStart + 1, end)
-        closing = close
-    } else {
-        val end = indexOfLinkEnd(input, urlStart)
-        if (end < 0) return null
-        rawUrl = stripLinkTitle(input.substring(urlStart, end).trim())
-        closing = end
-    }
-    return ParsedLink(MdInline.Link(parseInlines(input.substring(start + 1, labelEnd)), rawUrl), closing + 1)
-}
-
-private val linkWithTitle = Regex("""^(\S+)\s+("[^"]*"|'[^']*'|\([^)]*\))$""")
-
-/** `url "title"` → `url` (the optional link title is not rendered). */
-internal fun stripLinkTitle(target: String): String = linkWithTitle.matchEntire(target)?.groupValues?.get(1) ?: target
-
-private fun isLinkTitle(value: String): Boolean = value.isEmpty() || linkWithTitle.matches("x $value")
-
-/** Closing `)` of a link destination, skipping balanced parentheses (`/wiki/A_(b)`, `(title)`). */
-private fun indexOfLinkEnd(input: String, start: Int): Int {
-    var depth = 0
-    var index = start
-    while (index < input.length) {
-        when (input[index]) {
-            '\\' -> index++
-            '(' -> depth++
-            ')' -> if (depth == 0) return index else depth--
-        }
-        index++
-    }
-    return -1
-}
-
-private fun indexOfUnescaped(input: String, target: Char, start: Int): Int {
-    var index = start
-    while (index < input.length) {
-        if (input[index] == '\\') {
-            index += 2
-            continue
-        }
-        if (input[index] == target) return index
-        index++
-    }
-    return -1
-}
-
-private fun indexOfClosing(input: String, start: Int, marker: String): Int {
-    var index = start
-    while (index < input.length) {
-        if (input[index] == '\\') {
-            index += 2
-            continue
-        }
-        if (input.startsWith(marker, index)) return index
-        index++
-    }
-    return -1
-}
-
-private fun canOpenEmphasis(input: String, index: Int, marker: Char): Boolean {
-    val next = input.getOrNull(index + 1) ?: return false
-    if (next.isWhitespace() || next == marker) return false
-    if (marker == '_' && input.getOrNull(index - 1)?.isLetterOrDigit() == true) return false
-    return true
-}
-
-private fun findClosingEmphasis(input: String, start: Int, marker: Char): Int {
-    var index = start
-    while (index < input.length) {
-        if (input[index] == '\\') {
-            index += 2
-            continue
-        }
-        if (input[index] == marker) {
-            if (marker == '*' && input.getOrNull(index + 1) == '*') {
-                index += 2
-                continue
-            }
-            if (input.getOrNull(index - 1)?.isWhitespace() == true) {
-                index++
-                continue
-            }
-            if (marker == '_' && input.getOrNull(index + 1)?.isLetterOrDigit() == true) {
-                index++
-                continue
-            }
-            return index
-        }
-        index++
-    }
-    return -1
-}
-
-private fun plainText(inlines: List<MdInline>): String = buildString {
-    inlines.forEach { item ->
-        when (item) {
-            is MdInline.Text -> append(item.value)
-            is MdInline.Code -> append(item.value)
-            is MdInline.Bold -> append(plainText(item.children))
-            is MdInline.Italic -> append(plainText(item.children))
-            is MdInline.Strike -> append(plainText(item.children))
-            is MdInline.Link -> append(plainText(item.children))
-            is MdInline.Image -> append(item.alt)
-            is MdInline.Styled -> append(plainText(item.children))
-        }
-    }
-}
-
-private data class ParsedHtml(val inline: MdInline, val next: Int)
-
-private fun tryParseHtml(input: String, start: Int): ParsedHtml? {
-    if (input.getOrNull(start) != '<') return null
-    val next = input.getOrNull(start + 1) ?: return null
-    if (next == '/' || next == '!' || next == '?') return null
-    if (!next.isLetter()) return null
-    var index = start + 1
-    val nameStart = index
-    while (index < input.length && (input[index].isLetterOrDigit() || input[index] == '-')) index++
-    val name = input.substring(nameStart, index).lowercase()
-    if (name.isEmpty()) return null
-    val attrStart = index
-    var quote: Char? = null
-    while (index < input.length) {
-        val char = input[index]
-        if (quote != null) {
-            if (char == quote) quote = null
-            index++
-            continue
-        }
-        if (char == '"' || char == '\'') {
-            quote = char
-            index++
-            continue
-        }
-        if (char == '>') break
-        index++
-    }
-    if (index >= input.length || input[index] != '>') return null
-    val rawAttrs = input.substring(attrStart, index)
-    val selfClosing = rawAttrs.trimEnd().endsWith('/')
-    val openEnd = index + 1
-    val attrs = parseHtmlAttributes(rawAttrs)
-    if (selfClosing || name == "br" || name == "hr") {
-        return ParsedHtml(if (name == "br") MdInline.Text("\n") else MdInline.Text(""), openEnd)
-    }
-    if (name == "img") {
-        return ParsedHtml(MdInline.Image(attrs["alt"].orEmpty(), attrs["src"].orEmpty()), openEnd)
-    }
-    val closeAt = findClosingTag(input, openEnd, name) ?: return null
-    val children = parseInlines(input.substring(openEnd, closeAt))
-    return ParsedHtml(htmlInline(name, attrs, children), closeAt + name.length + 3)
-}
-
-private fun findClosingTag(input: String, start: Int, name: String): Int? {
-    val openToken = "<$name"
-    val closeToken = "</$name>"
-    var depth = 1
-    var index = start
-    while (index < input.length) {
-        if (input.startsWith(closeToken, index, ignoreCase = true)) {
-            depth--
-            if (depth == 0) return index
-            index += closeToken.length
-            continue
-        }
-        if (input.startsWith(openToken, index, ignoreCase = true)) {
-            val boundary = input.getOrNull(index + openToken.length)
-            if (boundary == null || boundary.isWhitespace() || boundary == '>' || boundary == '/') {
-                depth++
-                index += openToken.length
-                continue
-            }
-        }
-        index++
-    }
-    return null
-}
-
-private fun parseHtmlAttributes(raw: String): Map<String, String> {
+internal fun parseHtmlAttributes(raw: String): Map<String, String> {
     val source = raw.trim().removeSuffix("/").trim()
     val attrs = mutableMapOf<String, String>()
     var index = 0
@@ -1233,7 +808,7 @@ private fun parseHtmlAttributes(raw: String): Map<String, String> {
     return attrs
 }
 
-private fun htmlInline(name: String, attrs: Map<String, String>, children: List<MdInline>): MdInline {
+internal fun htmlInline(name: String, attrs: Map<String, String>, children: List<MdInline>): MdInline {
     var look = cssLook(attrs["style"].orEmpty())
     attrs["color"]?.let { parseCssColor(it) }?.let { if (look.color == null) look = look.copy(color = it) }
     look = when (name) {

@@ -110,27 +110,26 @@ private class HtmlRenderer(private val imageSource: (String) -> String, private 
                 append(if (tasks) "<ul class=\"tasks\">\n" else "<ul>\n")
                 block.items.forEach { item ->
                     append("<li>")
-                    when {
-                        item.checked == null -> Unit
-                        // Form controls are not drawn by the PDF engine: a CSS box looks the same everywhere.
-                        medium == ExportMedium.Print -> append(if (item.checked) "<span class=\"box on\"></span>" else "<span class=\"box\"></span>")
-                        else -> append("<input type=\"checkbox\" disabled").append(if (item.checked) " checked" else "").append("> ")
-                    }
-                    append(inlines(item.inlines)).append("</li>\n")
+                    checkbox(item)
+                    item(item)
                 }
                 append("</ul>\n")
             }
             is MdBlock.Numbers -> {
-                val start = block.items.firstOrNull()?.first ?: 1
-                append(if (start != 1) "<ol start=\"$start\">\n" else "<ol>\n")
-                block.items.forEachIndexed { index, (number, item) ->
-                    // Markdown keeps the written numbers only for the first item; honour explicit jumps anyway.
-                    val value = if (number != start + index) " value=\"$number\"" else ""
-                    append("<li$value>").append(inlines(item)).append("</li>\n")
+                val tasks = block.items.any { it.checked != null }
+                append("<ol").append(if (block.start != 1) " start=\"${block.start}\"" else "")
+                    .append(if (tasks) " class=\"tasks\"" else "").append(">\n")
+                block.items.forEach { item ->
+                    append("<li>")
+                    checkbox(item)
+                    item(item)
                 }
                 append("</ol>\n")
             }
-            is MdBlock.Code -> append("<pre><code>").append(escapeText(block.text)).append("</code></pre>\n")
+            is MdBlock.Code -> {
+                val language = block.language?.let { " class=\"language-${escapeAttribute(it)}\"" } ?: ""
+                append("<pre><code").append(language).append(">").append(escapeText(block.text)).append("</code></pre>\n")
+            }
             is MdBlock.Table -> table(block)
             is MdBlock.Image -> {
                 val image = block.image
@@ -146,6 +145,22 @@ private class HtmlRenderer(private val imageSource: (String) -> String, private 
             }
             MdBlock.Rule -> append("<hr>\n")
         }
+    }
+
+    private fun StringBuilder.checkbox(item: BulletItem) {
+        when {
+            item.checked == null -> Unit
+            // Form controls are not drawn by the PDF engine: a CSS box looks the same everywhere.
+            medium == ExportMedium.Print -> append(if (item.checked) "<span class=\"box on\"></span>" else "<span class=\"box\"></span>")
+            else -> append("<input type=\"checkbox\" disabled").append(if (item.checked) " checked" else "").append("> ")
+        }
+    }
+
+    /** Item body: first paragraph inline (tight list look), then nested blocks; closes the `<li>`. */
+    private fun StringBuilder.item(item: BulletItem) {
+        append(inlines(item.inlines))
+        if (item.blocks.isNotEmpty()) append("\n").append(blocks(item.blocks))
+        append("</li>\n")
     }
 
     private fun StringBuilder.table(table: MdBlock.Table) {
@@ -279,8 +294,8 @@ table { border-collapse:collapse; display:block; overflow:auto; }
 th, td { border:1px solid var(--border); padding:6px 13px; }
 th { font-weight:600; background:var(--code-bg); }
 hr { border:0; border-top:1px solid var(--border); margin:1.5em 0; }
-ul.tasks { list-style:none; padding-left:.4em; }
-ul.tasks input { margin:0 .4em 0 0; vertical-align:middle; }
+ul.tasks, ol.tasks { list-style:none; padding-left:.4em; }
+ul.tasks input, ol.tasks input { margin:0 .4em 0 0; vertical-align:middle; }
 """
 
 /**
@@ -309,7 +324,7 @@ tr { page-break-inside: avoid; }
 th, td { border:1px solid #d1d9e0; padding:4pt 9pt; }
 th { font-weight:bold; background:#f6f8fa; }
 hr { border:0; border-top:1px solid #d1d9e0; margin:1.5em 0; }
-ul.tasks { list-style:none; padding-left:.4em; }
+ul.tasks, ol.tasks { list-style:none; padding-left:.4em; }
 .box { display:inline-block; width:.75em; height:.75em; margin-right:.45em; border:1.2pt solid #8c959f; border-radius:2pt; }
 .box.on { background:#0969da; border-color:#0969da; }
 """

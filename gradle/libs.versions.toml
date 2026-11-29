@@ -8,6 +8,7 @@ coil = "3.6.3"
 ktor = "3.1.0"
 openhtmltopdf = "1.1.117"
 jsoup = "1.24.1"
+markdown = "0.7.18"
 activityCompose = "1.12.2"
 androidCompileSdk = "37"
 androidMinSdk = "24"
@@ -28,6 +29,7 @@ ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "kto
 ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
 openhtmltopdf-pdfbox = { module = "io.github.openhtmltopdf:openhtmltopdf-pdfbox", version.ref = "openhtmltopdf" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+markdown = { module = "org.jetbrains:markdown", version.ref = "markdown" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

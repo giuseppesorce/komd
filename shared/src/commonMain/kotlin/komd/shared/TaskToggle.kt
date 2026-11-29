@@ -12,8 +12,8 @@ package komd.shared
  * changes (' ' <-> 'x'), so the text keeps its length and the editor selection stays valid.
  */
 
-/** Optional blockquote markers, indentation, bullet, then `[` + state + `]`. */
-private val taskLinePattern = Regex("""^((?:[ \t]*>[ \t]?)*[ \t]*[-*+][ \t]+\[)([ xX])]""")
+/** Optional blockquote markers, indentation, bullet or number, then `[` + state + `]`. */
+private val taskLinePattern = Regex("""^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[)([ xX])]""")
 
 /**
  * Returns [markdown] with the task checkbox on line [line] (0-based, `\n`, `\r\n` or `\r`
