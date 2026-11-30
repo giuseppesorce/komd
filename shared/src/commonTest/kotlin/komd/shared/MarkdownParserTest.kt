@@ -31,7 +31,7 @@ class MarkdownParserTest {
         assertEquals("<p><a href=\"https://a.it/x\">t</a></p>", body("[t](https://a.it/x \"titolo\")"))
         assertEquals("<p><a href=\"/x\">t</a></p>", body("[t](/x 'titolo')"))
         assertEquals("<p><a href=\"/x\">t</a></p>", body("[t](/x (titolo))"))
-        assertEquals("<p><a href=\"/my uri\">t</a></p>", body("[t](</my uri> \"titolo\")"))
+        assertEquals("<p><a href=\"/my%20uri\">t</a></p>", body("[t](</my uri> \"titolo\")"))
     }
 
     @Test
@@ -106,5 +106,26 @@ class MarkdownParserTest {
     @Test
     fun dollarAmountsAreNotMath() {
         assertEquals("<p>Costa $5 e poi $10</p>", body("Costa $5 e poi $10"))
+    }
+
+    @Test
+    fun exportPercentEncodesUrls() {
+        assertEquals("<p><a href=\"/my%20uri\">t</a></p>", body("[t](</my uri>)"))
+        assertEquals("<p><a href=\"foo%20b%C3%A4\">t</a></p>", body("[t](foo%20b&auml;)"))
+        assertEquals("<p><a href=\"foo%5Cbar\">t</a></p>", body("[t](foo\\bar)"))
+        assertEquals("<p><a href=\"https://a.it/?q=1&amp;b=%C3%A8#x\">t</a></p>", body("[t](https://a.it/?q=1&b=è#x)"))
+        assertEquals("https://a.it/x%20y", encodeUrl("https://a.it/x%20y"))
+        assertEquals("https://a.it/100%25", encodeUrl("https://a.it/100%"))
+    }
+
+    @Test
+    fun entityWhitespaceIsLiteral() {
+        assertEquals("<p>foo bar</p>", body("foo&#10;bar"))
+        assertEquals("<p>\tfoo</p>", body("&#9;foo"))
+    }
+
+    @Test
+    fun newlinesInUnresolvedLinkTextAreSoftBreaks() {
+        assertEquals("<p>[ ]</p>\n<p>[ ]: /uri</p>", body("[\n ]\n\n[\n ]: /uri"))
     }
 }

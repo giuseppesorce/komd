@@ -140,7 +140,7 @@ private class HtmlRenderer(private val imageSource: (String) -> String, private 
                 }
                 val width = image.width?.let { " width=\"$it\"" } ?: ""
                 append("<p class=\"image\" style=\"text-align:$align\"><img src=\"")
-                    .append(escapeAttribute(imageSource(image.source))).append("\" alt=\"")
+                    .append(escapeAttribute(encodeUrl(imageSource(image.source)))).append("\" alt=\"")
                     .append(escapeAttribute(image.alt)).append('"').append(width).append("></p>\n")
             }
             MdBlock.Rule -> append("<hr>\n")
@@ -195,9 +195,9 @@ private class HtmlRenderer(private val imageSource: (String) -> String, private 
                 is MdInline.Bold -> append("<strong>").append(inlines(item.children)).append("</strong>")
                 is MdInline.Italic -> append("<em>").append(inlines(item.children)).append("</em>")
                 is MdInline.Strike -> append("<del>").append(inlines(item.children)).append("</del>")
-                is MdInline.Link -> append("<a href=\"").append(escapeAttribute(item.url)).append("\">")
+                is MdInline.Link -> append("<a href=\"").append(escapeAttribute(encodeUrl(item.url))).append("\">")
                     .append(inlines(item.children)).append("</a>")
-                is MdInline.Image -> append("<img src=\"").append(escapeAttribute(imageSource(item.source)))
+                is MdInline.Image -> append("<img src=\"").append(escapeAttribute(encodeUrl(imageSource(item.source))))
                     .append("\" alt=\"").append(escapeAttribute(item.alt)).append("\">")
                 is MdInline.Styled -> {
                     val css = cssOf(item.look, monoFamily)
@@ -253,6 +253,34 @@ private fun encodePathSegment(segment: String): String = buildString {
         else append('%').append("0123456789ABCDEF"[value shr 4]).append("0123456789ABCDEF"[value and 0x0F])
     }
 }
+
+private const val URL_SAFE = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~!$&'()*+,;=:@/?#"
+
+/**
+ * Percent-encodes a link or image URL the way CommonMark renderers do: spaces, non-ASCII and other
+ * unsafe characters become `%XX` (UTF-8), reserved characters stay, existing `%XX` escapes are kept,
+ * so encoding an already encoded URL changes nothing.
+ */
+internal fun encodeUrl(url: String): String = buildString {
+    val bytes = url.encodeToByteArray()
+    var index = 0
+    while (index < bytes.size) {
+        val value = bytes[index].toInt() and 0xFF
+        val char = value.toChar()
+        val escape = char == '%' && index + 2 < bytes.size &&
+            (bytes[index + 1].toInt().toChar()).isHexDigit() && (bytes[index + 2].toInt().toChar()).isHexDigit()
+        when {
+            escape -> append('%')
+            value < 128 && char in URL_SAFE -> append(char)
+            else -> append('%').append(HEX[value shr 4]).append(HEX[value and 0x0F])
+        }
+        index++
+    }
+}
+
+private const val HEX = "0123456789ABCDEF"
+
+private fun Char.isHexDigit(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
 
 private fun htmlPage(title: String, body: String, css: String): String = """<!DOCTYPE html>
 <html>
