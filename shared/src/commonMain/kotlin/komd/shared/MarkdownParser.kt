@@ -202,7 +202,7 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
 
     private fun piece(node: ASTNode): List<Piece> {
         val inline: MdInline? = when (node.type) {
-            MarkdownTokenTypes.TEXT -> MdInline.Text(decodeText(node.src()))
+            MarkdownTokenTypes.TEXT -> MdInline.Text(decodeInlineText(node.src()))
             MarkdownTokenTypes.WHITE_SPACE -> MdInline.Text(node.src())
             MarkdownTokenTypes.EOL -> MdInline.Text(SOFT_BREAK)
             MarkdownTokenTypes.HARD_LINE_BREAK -> MdInline.Text("\n")
@@ -225,7 +225,7 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
             MarkdownElementTypes.IMAGE -> {
                 val target = node.children.firstOrNull { it.type in linkTypes }
                 val link = target?.let(::link) as? MdInline.Link
-                if (link == null) MdInline.Text(decodeText(node.src()))
+                if (link == null) fallbackText(node)
                 else MdInline.Image(plainText(link.children), link.url)
             }
             MarkdownElementTypes.AUTOLINK -> {
@@ -246,10 +246,13 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
                 MdInline.Link(listOf(MdInline.Text(value)), url)
             }
             GFMElementTypes.INLINE_MATH -> MdInline.Text(node.src())
-            else -> if (node.children.isEmpty()) MdInline.Text(decodeText(node.src())) else return pieces(node.children)
+            else -> if (node.children.isEmpty()) fallbackText(node) else return pieces(node.children)
         }
         return listOfNotNull(inline?.let { Piece.Inline(it) })
     }
+
+    /** Source shown as plain text (unresolved links, unknown tokens): its newlines are soft breaks. */
+    private fun fallbackText(node: ASTNode): MdInline = MdInline.Text(decodeInlineText(node.src()).replace("\n", SOFT_BREAK))
 
     private fun link(node: ASTNode): MdInline {
         val textNode = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
@@ -260,7 +263,7 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
                 node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }?.src()?.let(::destination).orEmpty()
             else -> labelNode?.takeUnless { it.src().startsWith("[^") }
                 ?.let { links.getLinkInfo(it.src())?.destination?.toString() }?.let(::destination)
-                ?: return MdInline.Text(decodeText(node.src()))
+                ?: return fallbackText(node)
         }
         return MdInline.Link(nested(label), url)
     }
@@ -367,6 +370,7 @@ private fun tidy(inlines: List<MdInline>, top: Boolean = true): List<MdInline> {
         (spaced.lastOrNull() as? MdInline.Text)?.let { spaced[spaced.size - 1] = MdInline.Text(it.value.trimEnd(' ', '\t')) }
     }
     return spaced.filterNot { it is MdInline.Text && it.value.isEmpty() }
+        .map { if (it is MdInline.Text && ENTITY_TAB in it.value) MdInline.Text(it.value.replace(ENTITY_TAB, "\t")) else it }
 }
 
 /** Content of a code span: backtick runs removed, newlines as spaces, one padding space stripped. */
@@ -400,6 +404,19 @@ private fun trimIndent(line: String, columns: Int): String {
 }
 
 private val escapeOrEntity = Regex("""\\([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])|&(?:([a-zA-Z][a-zA-Z0-9]*)|#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6}));""")
+
+/**
+ * [decodeText] for paragraph text: a newline or tab written as an entity (`&#10;`, `&#9;`) is literal
+ * whitespace, not a hard break and not trimmable indentation, so it gets a placeholder that [tidy] restores.
+ */
+private fun decodeInlineText(raw: String): String {
+    if ('&' !in raw) return decodeText(raw)
+    return decodeText(raw.replace(entityNewline, " ").replace(entityTab, ENTITY_TAB))
+}
+
+private val entityNewline = Regex("""&#(?:0*10|[xX]0*[aA]);""")
+private val entityTab = Regex("""&#(?:0*9|[xX]0*9);|&Tab;""")
+private const val ENTITY_TAB = "\u000E"
 
 /** Backslash escapes and HTML entities (named, decimal, hex) → characters. */
 internal fun decodeText(raw: String): String {
