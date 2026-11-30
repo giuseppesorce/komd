@@ -130,9 +130,9 @@ For iOS, open `iosApp/iosApp.xcodeproj` in Xcode and run the `iosApp` scheme. Yo
 Each installer has to be built on its own OS (jpackage does not cross-compile):
 
 ```bash
-./gradlew :desktopApp:packageDmg      # macOS  → installer/KoMD-1.0.0.dmg
-./gradlew :desktopApp:packageMsi      # Windows → installer/KoMD-1.0.0.msi
-./gradlew :desktopApp:packageDeb      # Linux  → installer/komd_1.0.0_amd64.deb (needs fakeroot)
+./gradlew :desktopApp:packageDmg      # macOS  → installer/KoMD-1.0.1.dmg
+./gradlew :desktopApp:packageMsi      # Windows → installer/KoMD-1.0.1.msi
+./gradlew :desktopApp:packageDeb      # Linux  → installer/komd_1.0.1_amd64.deb (needs fakeroot)
 ./gradlew :desktopApp:packageDistributionForCurrentOS
 ```
 
@@ -150,9 +150,9 @@ The required secrets and variables are documented at the top of the workflow fil
 
 KoMD is free and open source (GPL-3.0). Get the latest installers from the [website](https://gisourcestudio.com/komd):
 
-- macOS: [`KoMD-1.0.0.dmg`](https://gisourcestudio.com/komd/KoMD-1.0.0.dmg) (signed and notarized)
-- Windows: [`KoMD-1.0.0.msi`](https://gisourcestudio.com/komd/KoMD-1.0.0.msi)
-- Linux: [`KoMD-1.0.0.deb`](https://gisourcestudio.com/komd/KoMD-1.0.0.deb)
+- macOS: [`KoMD-1.0.1.dmg`](https://gisourcestudio.com/komd/KoMD-1.0.1.dmg) (signed and notarized)
+- Windows: [`KoMD-1.0.1.msi`](https://gisourcestudio.com/komd/KoMD-1.0.1.msi)
+- Linux: [`KoMD-1.0.1.deb`](https://gisourcestudio.com/komd/KoMD-1.0.1.deb)
 
 ## Privacy
 
