@@ -86,7 +86,7 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
             )
             packageName = "KoMD"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "Markdown editor"
             vendor = "Giuseppe Sorce"
             copyright = "© 2026 Giuseppe Sorce"
