@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
@@ -897,7 +898,8 @@ internal fun PreviewPane(
                     .padding(horizontal = 40.dp, vertical = 30.dp)
             ) {
                 CompositionLocalProvider(LocalDocumentDirectory provides documentDirectory, LocalTaskToggle provides onToggleTask, LocalPreviewSearch provides search) {
-                    MarkdownDocument(markdown, ui.imageUnsupported)
+                    // Rendered text is selectable and copyable; checkboxes, links and the code "Copy" chip stay clickable.
+                    SelectionContainer { MarkdownDocument(markdown, ui.imageUnsupported) }
                 }
             }
         }

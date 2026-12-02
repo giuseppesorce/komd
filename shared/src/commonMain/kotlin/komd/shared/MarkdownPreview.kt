@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -396,21 +397,23 @@ private fun CodeBlock(code: String, base: Int = 0) {
             fontSize = 13.5.sp,
             lineHeight = 22.sp
         )
-        Text(
-            if (copied) ui.copied else ui.copyCode,
-            Modifier.align(Alignment.TopEnd).padding(8.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(colors.background)
-                .border(1.dp, colors.divider, RoundedCornerShape(7.dp))
-                .clickable {
-                    clipboard.setText(AnnotatedString(code))
-                    copied = true
-                }
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            color = colors.secondary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
-        )
+        DisableSelection {
+            Text(
+                if (copied) ui.copied else ui.copyCode,
+                Modifier.align(Alignment.TopEnd).padding(8.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.background)
+                    .border(1.dp, colors.divider, RoundedCornerShape(7.dp))
+                    .clickable {
+                        clipboard.setText(AnnotatedString(code))
+                        copied = true
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                color = colors.secondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 
