@@ -22,6 +22,8 @@ internal actual val pdfExportSupported: Boolean = true
  * Latin-1. The writer therefore embeds TrueType fonts found on the system under the families used by
  * the print stylesheet: "KoMd Sans", "KoMd Mono" and "KoMd Unicode" (wide coverage, per-glyph fallback).
  * Only subsets of the used glyphs end up in the PDF.
+ *
+ * Mermaid diagrams arrive as <svg data-mermaid> and are drawn as vectors by [MermaidSvgDrawer].
  */
 internal actual suspend fun renderPdf(html: String, baseUri: String?): ByteArray = withContext(Dispatchers.IO) {
     val document = W3CDom().fromJsoup(Jsoup.parse(html, baseUri.orEmpty()))
@@ -30,6 +32,7 @@ internal actual suspend fun renderPdf(html: String, baseUri: String?): ByteArray
         .useFastMode()
         .withW3cDocument(document, baseUri)
         .apply { registerSystemFonts(this) }
+        .useSVGDrawer(MermaidSvgDrawer(fontFamilies.first().regular.asSequence().map(::File).firstOrNull { it.isFile }))
         .toStream(out)
         .run()
     out.toByteArray()
