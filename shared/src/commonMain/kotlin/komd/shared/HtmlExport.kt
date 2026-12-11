@@ -127,6 +127,13 @@ private class HtmlRenderer(private val imageSource: (String) -> String, private 
                 append("</ol>\n")
             }
             is MdBlock.Code -> {
+                if (isMermaidLanguage(block.language)) {
+                    val scene = mermaidScene(block.text, estimatedMeasurer(MermaidMetrics()))
+                    if (scene != null) {
+                        mermaid(block.text, scene)
+                        return
+                    }
+                }
                 val language = block.language?.let { " class=\"language-${escapeAttribute(it)}\"" } ?: ""
                 append("<pre><code").append(language).append(">").append(escapeText(block.text)).append("</code></pre>\n")
             }
@@ -145,6 +152,19 @@ private class HtmlRenderer(private val imageSource: (String) -> String, private 
             }
             MdBlock.Rule -> append("<hr>\n")
         }
+    }
+
+    /**
+     * Web: inline SVG themed by CSS variables. Print: the same SVG plus the source in `data-mermaid`;
+     * the PDF writer draws it again with its own fonts (see `MermaidPdf.desktop.kt`).
+     */
+    private fun StringBuilder.mermaid(source: String, scene: MermaidScene) {
+        val svg = mermaidSvg(scene, source)
+        append("<figure class=\"mermaid\">")
+        if (medium == ExportMedium.Print) {
+            append(svg.replaceFirst("<svg ", "<svg data-mermaid=\"" + escapeAttribute(source).replace("\n", "&#10;") + "\" "))
+        } else append(svg)
+        append("</figure>\n")
     }
 
     private fun StringBuilder.checkbox(item: BulletItem) {
@@ -324,6 +344,14 @@ th { font-weight:600; background:var(--code-bg); }
 hr { border:0; border-top:1px solid var(--border); margin:1.5em 0; }
 ul.tasks, ol.tasks { list-style:none; padding-left:.4em; }
 ul.tasks input, ol.tasks input { margin:0 .4em 0 0; vertical-align:middle; }
+figure.mermaid { margin:0 0 1em; text-align:center; overflow-x:auto; }
+figure.mermaid svg { max-width:100%; height:auto; font-family:inherit; }
+:root { --m-node:#e2f1fa; --m-node-stroke:#0a84c2; --m-edge:#5b6478; --m-text:#1f2328; --m-label:#ffffff;
+  --m-cluster:#f6f8fa; --m-cluster-stroke:#a3aabb; }
+@media (prefers-color-scheme: dark) {
+  :root { --m-node:#0e2a3f; --m-node-stroke:#7dcbf5; --m-edge:#93a0b8; --m-text:#e6edf3; --m-label:#0d1117;
+    --m-cluster:#151b23; --m-cluster-stroke:#4c5a75; }
+}
 """
 
 /**
@@ -355,4 +383,5 @@ hr { border:0; border-top:1px solid #d1d9e0; margin:1.5em 0; }
 ul.tasks, ol.tasks { list-style:none; padding-left:.4em; }
 .box { display:inline-block; width:.75em; height:.75em; margin-right:.45em; border:1.2pt solid #8c959f; border-radius:2pt; }
 .box.on { background:#0969da; border-color:#0969da; }
+figure.mermaid { margin:0 0 1em; text-align:center; page-break-inside: avoid; }
 """
