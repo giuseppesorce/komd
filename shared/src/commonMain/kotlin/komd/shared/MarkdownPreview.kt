@@ -163,7 +163,9 @@ internal fun searchCount(block: MdBlock, query: String): Int {
         is MdBlock.Quote -> block.blocks.sumOf { searchCount(it, query) }
         is MdBlock.Bullets -> block.items.sumOf { itemCount(it, query) }
         is MdBlock.Numbers -> block.items.sumOf { itemCount(it, query) }
-        is MdBlock.Code -> findMatches(block.text.ifEmpty { " " }, query).size
+        // A rendered diagram has no searchable text runs: its hits are not counted (nor highlighted).
+        is MdBlock.Code -> if (isMermaidLanguage(block.language) && parseMermaidFlowchart(block.text) != null) 0
+            else findMatches(block.text.ifEmpty { " " }, query).size
         is MdBlock.Table -> (block.header + block.rows.flatMap { row -> List(block.header.size.coerceAtLeast(1)) { row.getOrElse(it) { emptyList() } } })
             .sumOf { richCount(it, query) }
         is MdBlock.Image, MdBlock.Rule -> 0
@@ -250,7 +252,9 @@ private fun MarkdownBlock(block: MdBlock, imageUnsupported: String, base: Int = 
             }
         }
         is MdBlock.Bullets, is MdBlock.Numbers -> ListBlock(block, imageUnsupported, base, nested = false)
-        is MdBlock.Code -> CodeBlock(block.text, base)
+        is MdBlock.Code -> if (isMermaidLanguage(block.language)) {
+            MermaidBlock(block.text, base) { CodeBlock(block.text, base) }
+        } else CodeBlock(block.text, base)
         is MdBlock.Table -> MarkdownTable(block, base)
         is MdBlock.Image -> MarkdownImage(block.image, imageUnsupported)
         MdBlock.Rule -> Box(
@@ -865,7 +869,7 @@ private fun cssLook(style: String): InlineLook {
     return look
 }
 
-private fun parseCssColor(raw: String): Color? {
+internal fun parseCssColor(raw: String): Color? {
     val value = raw.trim().lowercase().removeSuffix(";")
     if (value.isEmpty() || value == "inherit" || value == "currentcolor") return null
     cssNamedColors[value]?.let { return colorFromArgb(it) }
