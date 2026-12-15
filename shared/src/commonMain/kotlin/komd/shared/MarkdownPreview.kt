@@ -4,6 +4,18 @@
 package komd.shared
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
@@ -81,7 +93,7 @@ internal sealed interface MdInline {
     data class Italic(val children: List<MdInline>) : MdInline
     data class Strike(val children: List<MdInline>) : MdInline
     data class Link(val children: List<MdInline>, val url: String) : MdInline
-    data class Image(val alt: String, val source: String) : MdInline
+    data class Image(val alt: String, val source: String, val span: ImageSpan? = null) : MdInline
     data class Styled(val children: List<MdInline>, val look: InlineLook) : MdInline
 }
 
@@ -108,7 +120,7 @@ internal sealed interface MdBlock {
     data class Numbers(val start: Int, val items: List<BulletItem>) : MdBlock
     data class Code(val text: String, val language: String? = null) : MdBlock
     data class Table(val header: List<List<MdInline>>, val aligns: List<MdAlign>, val rows: List<List<List<MdInline>>>) : MdBlock
-    data class Image(val image: PreviewImage) : MdBlock
+    data class Image(val image: PreviewImage, val span: ImageSpan? = null) : MdBlock
     data object Rule : MdBlock
 }
 
@@ -128,6 +140,9 @@ internal data class BulletItem(
 
 /** Folder of the previewed document: relative image sources are resolved against it. */
 internal val LocalDocumentDirectory = staticCompositionLocalOf<String?> { null }
+
+/** Applies a delete / zoom of a selected preview image to the editor text; null = images not selectable. */
+internal val LocalImageEditor = staticCompositionLocalOf<((ImageEdit) -> Unit)?> { null }
 
 /** Called with the source line of a task item when its checkbox is clicked; null = read-only preview. */
 internal val LocalTaskToggle = staticCompositionLocalOf<((Int) -> Unit)?> { null }
@@ -256,7 +271,7 @@ private fun MarkdownBlock(block: MdBlock, imageUnsupported: String, base: Int = 
             MermaidBlock(block.text, base) { CodeBlock(block.text, base) }
         } else CodeBlock(block.text, base)
         is MdBlock.Table -> MarkdownTable(block, base)
-        is MdBlock.Image -> MarkdownImage(block.image, imageUnsupported)
+        is MdBlock.Image -> MarkdownImage(block.image, imageUnsupported, block.span, zoomable = true)
         MdBlock.Rule -> Box(
             Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 18.dp).height(1.dp).background(colors.divider)
         )
@@ -588,10 +603,16 @@ private fun TableRow(
     }
 }
 
+/**
+ * A preview image. With an editor ([LocalImageEditor]) and a source [span] it is selectable:
+ * click = focus = selected (accent ring + toolbar), Delete/Backspace removes its markup, Esc deselects,
+ * a click elsewhere moves focus away and deselects. [zoomable] adds the width chips (block images only).
+ */
 @Composable
-private fun MarkdownImage(image: PreviewImage, imageUnsupported: String) {
+private fun MarkdownImage(image: PreviewImage, imageUnsupported: String, span: ImageSpan? = null, zoomable: Boolean = false) {
     val colors = KomdTheme.colors
     val model = resolveImageModel(image.source, LocalDocumentDirectory.current)
+    val editor = LocalImageEditor.current.takeIf { span != null }
     if (model == null) {
         Text(
             imageUnsupported.replace("{source}", image.source),
@@ -606,25 +627,114 @@ private fun MarkdownImage(image: PreviewImage, imageUnsupported: String) {
         ImageAlignment.Center -> Alignment.Center
         ImageAlignment.Right -> Alignment.CenterEnd
     }
-    Box(Modifier.fillMaxWidth().padding(bottom = 14.dp), contentAlignment = alignment) {
-        // Like GitHub's `max-width:100%`: natural size, capped only by the column width. The old
-        // 420dp height cap shrank a 1080×2404 phone screenshot to ~18% and made its text unreadable.
-        val sizeModifier = if (image.width != null) Modifier.width(image.width.dp) else Modifier
-        AsyncImage(
-            model = model,
-            contentDescription = image.alt,
-            contentScale = ContentScale.Fit,
-            // Default is Low (bilinear, no mipmaps): downscaling a 1080×2404 screenshot to ~420dp
-            // aliases text badly. High uses mipmapped/cubic sampling on Skia.
-            filterQuality = FilterQuality.High,
-            modifier = sizeModifier
-        )
+    var selected by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        if (editor != null && span != null && selected) {
+            DisableSelection {
+                ImageToolbar(image, zoomable, Modifier.align(
+                    when (image.alignment) {
+                        ImageAlignment.Left -> Alignment.Start
+                        ImageAlignment.Center -> Alignment.CenterHorizontally
+                        ImageAlignment.Right -> Alignment.End
+                    }
+                ), onResize = { percent ->
+                    editor(ImageEdit.Resize(span, percent))
+                    focus.requestFocus()
+                }, onDelete = { editor(ImageEdit.Remove(span)) })
+            }
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = alignment) {
+            // Like GitHub's `max-width:100%`: natural size, capped only by the column width. The old
+            // 420dp height cap shrank a 1080×2404 phone screenshot to ~18% and made its text unreadable.
+            val sizeModifier = when {
+                image.widthPercent != null -> Modifier.fillMaxWidth(image.widthPercent / 100f)
+                image.width != null -> Modifier.width(image.width.dp)
+                else -> Modifier
+            }
+            val selectModifier = if (editor != null && span != null) {
+                Modifier
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.Delete, Key.Backspace -> { editor(ImageEdit.Remove(span)); true }
+                            Key.Escape -> { focusManager.clearFocus(); true }
+                            else -> false
+                        }
+                    }
+                    .onFocusChanged { selected = it.isFocused }
+                    .focusRequester(focus)
+                    .focusable()
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(span) { detectTapGestures { focus.requestFocus() } }
+                    .border(2.dp, if (selected) colors.accent else Color.Transparent, RoundedCornerShape(3.dp))
+                    .padding(2.dp)
+            } else Modifier
+            AsyncImage(
+                model = model,
+                contentDescription = image.alt,
+                contentScale = ContentScale.Fit,
+                // Default is Low (bilinear, no mipmaps): downscaling a 1080×2404 screenshot to ~420dp
+                // aliases text badly. High uses mipmapped/cubic sampling on Skia.
+                filterQuality = FilterQuality.High,
+                modifier = sizeModifier.then(selectModifier)
+            )
+        }
+    }
+}
+
+/** Chips shown above a selected image: zoom steps (percent of the column), natural size, delete. */
+@Composable
+private fun ImageToolbar(
+    image: PreviewImage,
+    zoomable: Boolean,
+    modifier: Modifier,
+    onResize: (Int?) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = KomdTheme.colors
+    val ui = LocalUiStrings.current
+    Row(
+        modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(8.dp)).background(colors.chrome)
+            .border(1.dp, colors.divider, RoundedCornerShape(8.dp)).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        @Composable
+        fun chip(label: String, active: Boolean, onTap: () -> Unit) {
+            // Tap gestures, not clickable: a click must not take focus from the image (= keep it selected).
+            Text(
+                label,
+                Modifier.clip(RoundedCornerShape(6.dp))
+                    .background(if (active) colors.accentSoft else Color.Transparent)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(label) { detectTapGestures { onTap() } }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                color = if (active) colors.accent else colors.foreground,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+        if (zoomable) {
+            ImageZoomSteps.forEach { percent -> chip("$percent%", image.widthPercent == percent) { onResize(percent) } }
+            chip(ui.imageOriginalSize, image.widthPercent == null && image.width == null) { onResize(null) }
+            Box(Modifier.padding(horizontal = 3.dp).width(1.dp).height(16.dp).background(colors.divider))
+        }
+        KomdTooltip(ui.deleteImage, "⌫") {
+            Box(
+                Modifier.clip(RoundedCornerShape(6.dp))
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(Unit) { detectTapGestures { onDelete() } }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) { KomdIcon(KomdIcons.Trash, colors.secondary, size = 15.dp) }
+        }
     }
 }
 
 private sealed interface RichSegment {
     data class TextRun(val inlines: List<MdInline>) : RichSegment
-    data class ImageRun(val alt: String, val source: String) : RichSegment
+    data class ImageRun(val alt: String, val source: String, val span: ImageSpan?) : RichSegment
 }
 
 @Composable
@@ -647,9 +757,12 @@ private fun RichText(
         segments.forEachIndexed { index, segment ->
             when (segment) {
                 is RichSegment.TextRun -> InlineText(segment.inlines, style, color, Modifier.fillMaxWidth(), textAlign, runBases[index])
+                // Inline images can be selected and deleted; zoom needs an <img> block of its own.
                 is RichSegment.ImageRun -> MarkdownImage(
                     PreviewImage(segment.alt, segment.source, ImageAlignment.Left),
-                    segment.source
+                    segment.source,
+                    segment.span,
+                    zoomable = false
                 )
             }
         }
@@ -771,7 +884,7 @@ private fun splitByImages(inlines: List<MdInline>): List<RichSegment> {
     inlines.forEach { item ->
         if (item is MdInline.Image) {
             flush()
-            segments += RichSegment.ImageRun(item.alt, item.source)
+            segments += RichSegment.ImageRun(item.alt, item.source, item.span)
         } else buffer += item
     }
     flush()

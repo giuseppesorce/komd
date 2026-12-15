@@ -27,6 +27,7 @@ import org.intellij.markdown.parser.MarkdownParser
  *    the same interpreted inline HTML; the raw HTML is never passed through, so export = preview.
  *  - a paragraph made of a single image becomes [MdBlock.Image] (alignment, width).
  *  - list items keep their source line ([BulletItem.line]) for the clickable task checkboxes.
+ *  - images keep the [ImageSpan] of their markup, so the preview can delete / resize them.
  */
 
 private val flavour = GFMFlavourDescriptor()
@@ -46,6 +47,12 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
     }
 
     private fun ASTNode.src(): String = text.substring(startOffset, endOffset)
+
+    /** Source span of the node without surrounding whitespace (for preview edits, see ImageEdit.kt). */
+    private fun ASTNode.trimmedSpan(): ImageSpan {
+        val raw = src()
+        return ImageSpan(startOffset + (raw.length - raw.trimStart().length), endOffset - (raw.length - raw.trimEnd().length))
+    }
 
     private fun lineOf(offset: Int): Int {
         var low = 0
@@ -99,7 +106,7 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
 
     private fun paragraph(node: ASTNode): List<MdBlock> {
         val source = node.src().trim()
-        if ('\n' !in source) parsePreviewImage(source)?.let { return listOf(MdBlock.Image(it)) }
+        if ('\n' !in source) parsePreviewImage(source)?.let { return listOf(MdBlock.Image(it, node.trimmedSpan())) }
         val inlines = inlines(node.children)
         return if (inlines.isEmpty()) emptyList() else listOf(MdBlock.Paragraph(inlines))
     }
@@ -144,7 +151,7 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
     private fun htmlBlock(node: ASTNode): List<MdBlock> {
         val raw = node.src().trim()
         if (htmlRulePattern.matches(raw)) return listOf(MdBlock.Rule)
-        parsePreviewImage(raw)?.let { return listOf(MdBlock.Image(it)) }
+        parsePreviewImage(raw)?.let { return listOf(MdBlock.Image(it, node.trimmedSpan())) }
         val pieces = buildList {
             var last = 0
             htmlTagPattern.findAll(raw).forEach { match ->
@@ -226,7 +233,7 @@ private class MarkdownMapper(private val text: String, root: ASTNode, private va
                 val target = node.children.firstOrNull { it.type in linkTypes }
                 val link = target?.let(::link) as? MdInline.Link
                 if (link == null) fallbackText(node)
-                else MdInline.Image(plainText(link.children), link.url)
+                else MdInline.Image(plainText(link.children), link.url, ImageSpan(node.startOffset, node.endOffset))
             }
             MarkdownElementTypes.AUTOLINK -> {
                 val inner = node.children.firstOrNull {

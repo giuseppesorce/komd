@@ -145,7 +145,8 @@ private class HtmlRenderer(private val imageSource: (String) -> String, private 
                     ImageAlignment.Center -> "center"
                     ImageAlignment.Right -> "right"
                 }
-                val width = image.width?.let { " width=\"$it\"" } ?: ""
+                val width = image.widthPercent?.let { " style=\"width:$it%\"" }
+                    ?: image.width?.let { " width=\"$it\"" } ?: ""
                 append("<p class=\"image\" style=\"text-align:$align\"><img src=\"")
                     .append(escapeAttribute(encodeUrl(imageSource(image.source)))).append("\" alt=\"")
                     .append(escapeAttribute(image.alt)).append('"').append(width).append("></p>\n")

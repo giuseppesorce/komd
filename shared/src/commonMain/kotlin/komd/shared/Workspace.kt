@@ -856,6 +856,7 @@ internal fun PreviewPane(
     onZoomChange: (Float) -> Unit,
     scrollState: ScrollState,
     onToggleTask: (Int) -> Unit,
+    onImageEdit: (ImageEdit) -> Unit,
     modifier: Modifier = Modifier,
     search: PreviewSearch? = null,
     revealRequests: Int = 0
@@ -897,7 +898,7 @@ internal fun PreviewPane(
                     .onGloballyPositioned { contentCoordinates = it }
                     .padding(horizontal = 40.dp, vertical = 30.dp)
             ) {
-                CompositionLocalProvider(LocalDocumentDirectory provides documentDirectory, LocalTaskToggle provides onToggleTask, LocalPreviewSearch provides search) {
+                CompositionLocalProvider(LocalDocumentDirectory provides documentDirectory, LocalTaskToggle provides onToggleTask, LocalImageEditor provides onImageEdit, LocalPreviewSearch provides search) {
                     // Rendered text is selectable and copyable; checkboxes, links and the code "Copy" chip stay clickable.
                     SelectionContainer { MarkdownDocument(markdown, ui.imageUnsupported) }
                 }

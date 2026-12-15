@@ -13,6 +13,8 @@ internal data class PreviewImage(
     val alignment: ImageAlignment,
     /** Explicit display width in dp, from `<img width="…">` or `style="width:…px"`. */
     val width: Int? = null,
+    /** Display width in percent of the text column, from `width="50%"` or `style="width:50%"` (wins over [width]). */
+    val widthPercent: Int? = null,
 )
 
 internal data class InsertResult(val text: String, val selection: TextRange)
@@ -78,15 +80,8 @@ private fun insertStandaloneBlock(text: String, selection: TextRange, markup: St
     return InsertResult(before + prefix + markup + suffix + after, TextRange(caret))
 }
 
-internal fun alignedImageHtml(alt: String, source: String, alignment: ImageAlignment): String {
-    val imageSource = if (source.startsWith("/")) fileUri(source) else source
-    val margins = when (alignment) {
-        ImageAlignment.Left -> "margin-left:0;margin-right:auto;"
-        ImageAlignment.Center -> "margin-left:auto;margin-right:auto;"
-        ImageAlignment.Right -> "margin-left:auto;margin-right:0;"
-    }
-    return "<img src=\"${escapeHtmlAttribute(imageSource)}\" alt=\"${escapeHtmlAttribute(alt)}\" style=\"display:block;max-width:100%;$margins\" />"
-}
+internal fun alignedImageHtml(alt: String, source: String, alignment: ImageAlignment): String =
+    imageHtml(alt, if (source.startsWith("/")) fileUri(source) else source, alignment)
 
 internal fun fileUri(path: String): String {
     val safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-._~!$&'()*+,;=:@"
@@ -106,7 +101,7 @@ internal fun fileUri(path: String): String {
     return "file://$encodedPath"
 }
 
-private fun escapeHtmlAttribute(value: String): String = value
+internal fun escapeHtmlAttribute(value: String): String = value
     .replace("&", "&amp;")
     .replace("\"", "&quot;")
     .replace("<", "&lt;")
@@ -137,7 +132,15 @@ internal fun parsePreviewImage(line: String): PreviewImage? {
         }
         val width = attributes["width"]?.removeSuffix("px")?.trim()?.toIntOrNull()
             ?: Regex("""(?:^|;)width:(\d+)px""").find(style)?.groupValues?.get(1)?.toIntOrNull()
-        return PreviewImage(attributes["alt"].orEmpty(), unescapeHtmlAttribute(source), alignment, width?.takeIf { it > 0 })
+        val percent = attributes["width"]?.trim()?.takeIf { it.endsWith("%") }?.removeSuffix("%")?.trim()?.toIntOrNull()
+            ?: Regex("""(?:^|;)width:(\d+)%""").find(style)?.groupValues?.get(1)?.toIntOrNull()
+        return PreviewImage(
+            attributes["alt"].orEmpty(),
+            unescapeHtmlAttribute(source),
+            alignment,
+            width?.takeIf { it > 0 },
+            percent?.takeIf { it in 1..100 },
+        )
     }
 
     val markdownMatch = markdownImagePattern.matchEntire(trimmed) ?: return null

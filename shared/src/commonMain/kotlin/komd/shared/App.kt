@@ -705,8 +705,15 @@ private fun AppContent(
             documents = syncCurrent(documents)
         }
     }
+    // Selected image in the preview: Delete removes its markup, a zoom chip rewrites its width.
+    // The caret is clamped, since the text can get shorter.
+    val editImage: (ImageEdit) -> Unit = { edit ->
+        applyImageEdit(content, edit)?.takeIf { it != content }?.let { updated ->
+            applyEdit(InsertResult(updated, TextRange(selection.min.coerceAtMost(updated.length))))
+        }
+    }
     val previewPane: @Composable (Modifier) -> Unit = { paneModifier ->
-        PreviewPane(content, documentDirectory(), ui, zoom, { zoom = it }, previewScroll, toggleTask, paneModifier, previewSearch, previewRevealRequests)
+        PreviewPane(content, documentDirectory(), ui, zoom, { zoom = it }, previewScroll, toggleTask, editImage, paneModifier, previewSearch, previewRevealRequests)
     }
     val searchField: @Composable (Modifier) -> Unit = { fieldModifier ->
         DocumentSearchField(
